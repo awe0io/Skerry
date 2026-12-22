@@ -1,0 +1,71 @@
+name: Skerry
+options:
+  minimumXcodeGenVersion: 2.42.0
+  developmentLanguage: zh-Hans
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+packages:
+  SkerryKit:
+    path: SkerryKit
+targets:
+  Skerry:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    dependencies:
+      - package: SkerryKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.awe0.skerry
+        PRODUCT_NAME: Skerry
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Generated/Skerry-Info.plist
+      properties:
+        CFBundleDisplayName: Skerry
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSApplicationCategoryType: public.app-category.developer-tools
+        UILaunchScreen: {}
+        ITSAppUsesNonExemptEncryption: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+  # 用演示数据把每一页走一遍，确认能打开、不崩。不联网，不需要令牌。
+  SkerryUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: SkerryUITests
+    dependencies:
+      - target: Skerry
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.awe0.skerry.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Skerry
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  Skerry:
+    build:
+      targets:
+        Skerry: all
+        SkerryUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - SkerryUITests
