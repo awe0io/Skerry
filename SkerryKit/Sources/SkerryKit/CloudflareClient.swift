@@ -147,8 +147,8 @@ extension CloudflareClient {
 
     /// 看看这个令牌能看到什么。能列出账号或域名就算能用；都列不出来时说明原因。
     public func inspect() async throws -> TokenSummary {
-        async let accountsTask = Self.capture { try await accounts() }
-        async let zonesTask = Self.capture { try await zones() }
+        async let accountsTask = Self.capture { try await self.accounts() }
+        async let zonesTask = Self.capture { try await self.zones() }
         async let verification = try? verify(["user", "tokens", "verify"])
         let (accountsResult, zonesResult) = await (accountsTask, zonesTask)
         let zones = (try? zonesResult.get()) ?? []
@@ -157,8 +157,8 @@ extension CloudflareClient {
         let expires = await verification?.expiresOn
         if accounts.isEmpty {
             // 一个说没权限、另一个说连不上或令牌无效时，后者更该告诉用户。
-            for case .failure(let error) in [accountsResult.map { _ in () }, zonesResult.map { _ in () }] {
-                if let error = error as? CloudflareError, case .forbidden = error { continue }
+            for error in [Self.failure(accountsResult), Self.failure(zonesResult)].compactMap({ $0 }) {
+                if case CloudflareError.forbidden = error { continue }
                 throw error
             }
             throw CloudflareError.forbidden(code: 0, message: "")
@@ -167,6 +167,10 @@ extension CloudflareClient {
     }
 
     public func accounts() async throws -> [Account] { try await all(["accounts"], perPage: 50) }
+
+    private static func failure<T>(_ result: Result<T, any Error>) -> (any Error)? {
+        if case .failure(let error) = result { error } else { nil }
+    }
 
     private static func capture<T: Sendable>(_ work: @Sendable () async throws -> T) async -> Result<T, any Error> {
         do { return .success(try await work()) } catch { return .failure(error) }
