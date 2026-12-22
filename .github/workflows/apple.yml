@@ -1,0 +1,149 @@
+name: Apple
+
+# PR：接口层的单元测试在 Linux 上跑，过了再在一台 mac 上编译 App、用演示数据走一遍界面。
+# main：手动触发（合并的人合完就触发）打免签 IPA、发 Release；每天日本时间 21:00 兜底，
+# App 自上一版以来有改动才发。做法照 Keel。
+#
+#   gh workflow run apple.yml --ref main
+on:
+  pull_request:
+    paths: ["App/**", "SkerryKit/**", "SkerryUITests/**", "project.yml", "VERSION", "scripts/ui-tests.sh", ".github/workflows/apple.yml"]
+  schedule:
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  # main 上每一轮都会发版，一个接一个来；别的分支有新推送就取消旧的。
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          build=true release=false
+          start=$(tr -d '[:space:]' < VERSION)
+          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 --json tagName -q '.[].tagName' \
+            | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
+          version=$start
+          if [ -n "$latest" ]; then
+            IFS=. read -r a b c <<< "$latest"
+            n=$((a * 100 + b * 10 + c + 1))
+            version=$(printf '%s\n%s\n' "$start" "$((n / 100)).$((n / 10 % 10)).$((n % 10))" | sort -V | tail -n 1)
+          fi
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            release=true
+            if [ "$GITHUB_EVENT_NAME" = schedule ] && [ -n "$latest" ] \
+              && git diff --quiet "v$latest" HEAD -- App SkerryKit project.yml VERSION; then
+              echo "v$latest 之后 App 没有改动"
+              build=false release=false
+            fi
+          fi
+          echo "build=$build release=$release version=$version" | tr ' ' '\n' | tee -a "$GITHUB_OUTPUT"
+
+  kit:
+    name: SkerryKit tests
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test --package-path SkerryKit
+
+  app:
+    name: Build app
+    needs: [plan, kit]
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest-stable
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build for the simulator
+        if: needs.plan.outputs.release != 'true'
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Skerry.xcodeproj -scheme Skerry -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData ARCHS=arm64 \
+            build-for-testing | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      - name: Walk through the app
+        if: needs.plan.outputs.release != 'true'
+        run: scripts/ui-tests.sh
+      - name: Build the unsigned IPA
+        if: needs.plan.outputs.release == 'true'
+        env:
+          APP_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Skerry.xcodeproj -scheme Skerry -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            build | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+          app=build/DerivedData/Build/Products/Release-iphoneos/Skerry.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "$APP_VERSION"
+          mkdir -p build/ipa/Payload
+          cp -R "$app" build/ipa/Payload/
+          (cd build/ipa && zip -qry "../../Skerry-$APP_VERSION-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v7
+        if: needs.plan.outputs.release == 'true'
+        with:
+          name: skerry-ipa
+          path: Skerry-*-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: GitHub Release
+    needs: [plan, app]
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: skerry-ipa
+          path: release
+      # 先发草稿，文件传齐了再公开：中途失败不会留下空的正式版。
+      - run: |
+          set -euo pipefail
+          (cd release && sha256sum -- *.ipa > SHA256SUMS.txt)
+          tag="v$VERSION"
+          if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null); then
+            if [ "$draft" = false ]; then echo "$tag 已经发过了"; exit 0; fi
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Skerry $VERSION" --generate-notes --draft
+          gh release upload "$tag" release/* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
