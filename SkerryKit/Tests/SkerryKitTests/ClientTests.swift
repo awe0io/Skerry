@@ -118,6 +118,16 @@ actor StubTransport: HTTPTransport {
         #expect(draft.problem == expected)
     }
 
+    @Test func nullMXMeansNoMail() {
+        var draft = DNSDraft()
+        (draft.type, draft.content, draft.priority) = ("MX", ".", 0)
+        #expect(draft.problem == nil)
+        draft.priority = 10
+        #expect(draft.problem == .hostname)
+        (draft.type, draft.priority) = ("CNAME", 0)
+        #expect(draft.problem == .hostname)
+    }
+
     @Test func proxiedRecordsAlwaysUseAutomaticTTL() {
         var draft = DNSDraft()
         (draft.content, draft.ttl, draft.proxied) = ("203.0.113.10", 3600, true)
@@ -139,6 +149,20 @@ actor StubTransport: HTTPTransport {
         draft.proxied = true
         // 改成走代理，TTL 也要一起变成自动。
         #expect(draft.changes(from: record, zone: "example.com") == .init(content: "203.0.113.11", ttl: 1, proxied: true))
+    }
+}
+
+@Suite struct AnalyticsTests {
+    @Test func comparesTheSameStretchOfYesterday() async throws {
+        let stub = StubTransport()
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-12-22T09:20:00Z"))
+        _ = try? await CloudflareClient(token: "x", transport: stub).traffic(account: "a", now: now)
+        struct Body: Decodable { let variables: [String: String] }
+        let body = try #require(await stub.requests.first?.httpBody)
+        let variables = try JSONDecoder().decode(Body.self, from: body).variables
+        #expect(variables["since"] == "2026-12-21T10:00:00Z")
+        #expect(variables["before"] == "2026-12-20T10:00:00Z")
+        #expect(variables["until"] == "2026-12-21T09:20:00Z")
     }
 }
 
@@ -216,6 +240,17 @@ actor StubTransport: HTTPTransport {
         #expect(try await client.kvNamespaces(account: account).count == 1)
         #expect(try await client.kvKeys(namespace: "kv1", prefix: "", cursor: nil, account: account).items.count == 3)
         #expect(try await client.d1Databases(account: account).count == 1)
+    }
+
+    @Test func zonesDoNotShareChanges() async throws {
+        let zones = try await client.zones()
+        var draft = DNSDraft()
+        (draft.name, draft.content) = ("new", "203.0.113.99")
+        let created = try await client.createDNSRecord(draft, in: zones[1])
+        #expect(try await client.dnsRecords(zone: zones[1].id).map(\.id) == [created.id])
+        #expect(try await client.dnsRecords(zone: zones[0].id).contains { $0.id == created.id } == false)
+        _ = try await client.setSetting("security_level", to: .string("under_attack"), zone: zones[1].id)
+        #expect(try await client.settings(zone: zones[0].id).first { $0.id == "security_level" }?.value.string == "medium")
     }
 
     @Test func writesStick() async throws {

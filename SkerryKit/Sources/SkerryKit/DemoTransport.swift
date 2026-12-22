@@ -23,12 +23,14 @@ public actor DemoTransport: HTTPTransport {
 
     private static let workers = [("api-gateway", 184_200, 4310), ("image-resizer", 52_830, 12), ("cron-cleanup", 24, 0)]
 
-    private var settings: [String: Any] = [
+    private let defaults: [String: Any] = [
         "ssl": "full", "always_use_https": "on", "min_tls_version": "1.2", "security_level": "medium",
         "development_mode": "off", "browser_cache_ttl": 14400, "always_online": "on",
         "http3": "on", "websockets": "on", "ipv6": "on", "automatic_https_rewrites": "on", "brotli": "on",
     ]
-    private var records: [[String: Any]] = [
+    /// 改过的设置和解析记录，都按域名 ID 分开存。
+    private var settings: [String: [String: Any]] = [:]
+    private var records: [String: [[String: Any]]] = [sites[0].id: [
         record("1", "A", "example.com", "203.0.113.10", proxied: true),
         record("2", "AAAA", "example.com", "2001:db8::10", proxied: true),
         record("3", "CNAME", "www.example.com", "example.com", proxied: true),
@@ -37,7 +39,7 @@ public actor DemoTransport: HTTPTransport {
         record("6", "TXT", "example.com", "v=spf1 include:_spf.example.com ~all", proxied: false),
         record("7", "TXT", "_dmarc.example.com", "v=DMARC1; p=quarantine", proxied: false),
         record("8", "CAA", "example.com", "0 issue \"letsencrypt.org\"", proxied: false),
-    ]
+    ]]
     private var nextRecord = 100
 
     public init() {}
@@ -76,24 +78,25 @@ public actor DemoTransport: HTTPTransport {
                     "name_servers": ["ada.ns.example", "bob.ns.example"],
                 ] as [String: Any]
             }
-        case ("GET", "zones", "settings"): return settings.keys.sorted().map(setting)
+        case ("GET", "zones", "settings"): return defaults.keys.sorted().map { setting($0, zone: path[1]) }
         case ("PATCH", "zones", _) where path.count == 4 && path[2] == "settings":
-            settings[path[3]] = body["value"]
-            return setting(path[3])
+            settings[path[1], default: [:]][path[3]] = body["value"]
+            return setting(path[3], zone: path[1])
         case ("POST", "zones", "purge_cache"): return ["id": path[1]]
         case ("GET", "zones", "dns_records"):
-            return path[1] == Self.sites[0].id ? records : []
+            return records[path[1]] ?? []
         case ("POST", "zones", "dns_records"):
             nextRecord += 1
             let created = body.merging(["id": String(nextRecord), "proxiable": body["proxied"] != nil]) { $1 }
-            records.append(created)
+            records[path[1], default: []].append(created)
             return created
         case ("PATCH", "zones", _) where path.count == 4 && path[2] == "dns_records":
-            guard let index = records.firstIndex(where: { $0["id"] as? String == path[3] }) else { return nil }
-            records[index].merge(body) { $1 }
-            return records[index]
+            guard var list = records[path[1]], let index = list.firstIndex(where: { $0["id"] as? String == path[3] }) else { return nil }
+            list[index].merge(body) { $1 }
+            records[path[1]] = list
+            return list[index]
         case ("DELETE", "zones", _) where path.count == 4 && path[2] == "dns_records":
-            records.removeAll { $0["id"] as? String == path[3] }
+            records[path[1]]?.removeAll { $0["id"] as? String == path[3] }
             return ["id": path[3]]
         case ("GET", "accounts", "workers/scripts"):
             return Self.workers.map { ["id": $0.0, "modified_on": Wire.timestamp(Date(timeIntervalSinceNow: -86_000)), "handlers": ["fetch"], "last_deployed_from": "wrangler"] as [String: Any] }
@@ -128,9 +131,10 @@ public actor DemoTransport: HTTPTransport {
         }
     }
 
-    private func setting(_ id: String) -> [String: Any] {
-        var entry: [String: Any] = ["id": id, "value": settings[id] ?? NSNull(), "editable": true]
-        if id == "development_mode", settings[id] as? String == "on" { entry["time_remaining"] = 10_800 }
+    private func setting(_ id: String, zone: String) -> [String: Any] {
+        let value: Any = settings[zone]?[id] ?? defaults[id] ?? NSNull()
+        var entry: [String: Any] = ["id": id, "value": value, "editable": true]
+        if id == "development_mode", value as? String == "on" { entry["time_remaining"] = 10_800 }
         return entry
     }
 

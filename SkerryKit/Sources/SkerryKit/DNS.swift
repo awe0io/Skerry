@@ -90,6 +90,8 @@ public struct DNSDraft: Equatable, Sendable {
         case "CNAME": return Self.isHostname(content) ? nil : .hostname
         case "MX":
             guard (0...65535).contains(priority) else { return .priority }
+            // 优先级 0、内容一个点，表示这个域名不收邮件（RFC 7505）。
+            if content == ".", priority == 0 { return nil }
             return Self.isHostname(content) ? nil : .hostname
         default: return nil
         }

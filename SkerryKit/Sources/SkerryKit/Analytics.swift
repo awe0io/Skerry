@@ -45,7 +45,7 @@ public struct AccountTraffic: Sendable {
     public let cachedRequests: Int
     public let bytes: Int
     public let serverErrors: Int
-    /// 再往前 24 小时的总请求数，用来比较。
+    /// 昨天同一段时间的总请求数，用来比较。最后一个小时还没过完，所以昨天也只算到这个钟点。
     public let previousRequests: Int
 
     public var hourly: [Int] { hours.indices.map { index in zones.values.reduce(0) { $0 + $1.hourly[index] } } }
@@ -208,13 +208,13 @@ extension CloudflareClient {
         let last = Self.hourStart(now)
         let hours = (0..<24).map { last.addingTimeInterval(-3600 * Double(23 - $0)) }
         let query = """
-        query Overview($account: string, $before: Time, $since: Time) {
+        query Overview($account: string, $before: Time, $until: Time, $since: Time) {
           viewer {
             accounts(filter: { accountTag: $account }) {
               total: httpRequestsOverviewAdaptiveGroups(limit: 1, filter: { datetime_geq: $since }) {
                 sum { requests cachedRequests bytes }
               }
-              previous: httpRequestsOverviewAdaptiveGroups(limit: 1, filter: { datetime_geq: $before, datetime_lt: $since }) {
+              previous: httpRequestsOverviewAdaptiveGroups(limit: 1, filter: { datetime_geq: $before, datetime_lt: $until }) {
                 sum { requests cachedRequests bytes }
               }
               hours: httpRequestsOverviewAdaptiveGroups(limit: 10000, filter: { datetime_geq: $since }) {
@@ -234,6 +234,7 @@ extension CloudflareClient {
         let node = try await analytics(query, [
             "account": account,
             "before": Wire.timestamp(hours[0].addingTimeInterval(-86400)),
+            "until": Wire.timestamp(now.addingTimeInterval(-86400)),
             "since": Wire.timestamp(hours[0]),
         ], as: AccountTrafficNode.self)
         let data = node.accounts.first
