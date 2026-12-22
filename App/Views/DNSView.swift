@@ -17,7 +17,8 @@ struct DNSView: View {
         var id: String { if case .record(let record) = self { record.id } else { "new" } }
     }
 
-    private var types: [String] { Array(Set((records.value ?? []).map(\.type))).sorted() }
+    /// 正在筛的类型就算一条都不剩了也留在菜单里，不然没法取消筛选。
+    private var types: [String] { Set((records.value ?? []).map(\.type) + [type].compactMap { $0 }).sorted() }
 
     private var shown: [DNSRecord] {
         (records.value ?? []).filter { record in
@@ -62,7 +63,7 @@ struct DNSView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if types.count > 1 {
+                if types.count > 1 || type != nil {
                     Menu {
                         Picker("类型", selection: $type) {
                             Text("全部类型").tag(String?.none)

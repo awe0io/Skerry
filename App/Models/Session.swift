@@ -76,19 +76,21 @@ import UIKit
         if let metrics = try? await client.workerMetrics(account: account.id) { workerMetrics = metrics }
     }
 
-    /// 关掉攻击防护或开发模式。
-    func turnOff(_ entry: EmergencyLog.Entry) async throws {
+    /// 关掉攻击防护或开发模式，返回服务器上现在的值。
+    @discardableResult func turnOff(_ entry: EmergencyLog.Entry) async throws -> ZoneSetting? {
+        var setting: ZoneSetting?
         switch entry.mode {
         case .development:
-            _ = try await client.setSetting("development_mode", to: .string("off"), zone: entry.zoneID)
+            setting = try await client.setSetting("development_mode", to: .string("off"), zone: entry.zoneID)
         case .underAttack:
             // 可能已经在网页后台改过了，那就不动它。
-            let current = try await client.settings(zone: entry.zoneID).first { $0.id == "security_level" }
-            if current?.value.string == "under_attack" {
-                _ = try await client.setSetting("security_level", to: .string(entry.previous ?? "medium"), zone: entry.zoneID)
+            setting = try await client.settings(zone: entry.zoneID).first { $0.id == "security_level" }
+            if setting?.value.string == "under_attack" {
+                setting = try await client.setSetting("security_level", to: .string(entry.previous ?? "medium"), zone: entry.zoneID)
             }
         }
         emergency.clear(entry.mode, zone: entry.zoneID)
+        return setting
     }
 
     func requests(for zone: Zone) -> Int { traffic?.zones[zone.id]?.requests ?? 0 }
@@ -123,12 +125,15 @@ import UIKit
     private(set) var value: Value?
     private(set) var error: CloudflareError?
 
-    func load(_ session: Session, _ work: () async throws -> Value) async {
+    /// 返回这次有没有取到。
+    @discardableResult func load(_ session: Session, _ work: () async throws -> Value) async -> Bool {
         do {
             value = try await work()
             error = nil
+            return true
         } catch {
             if let error = session.report(error) { self.error = error }
+            return false
         }
     }
 

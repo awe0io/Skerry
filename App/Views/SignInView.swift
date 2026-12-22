@@ -6,6 +6,7 @@ struct SignInView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model = SignInModel()
+    @State private var submission: Task<Void, Never>?
 
     var body: some View {
         ScrollView {
@@ -24,7 +25,10 @@ struct SignInView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             if app.canCancelAdding {
-                Button("不加了，回到原来的账号") { app.cancelAdding() }
+                Button("不加了，回到原来的账号") {
+                    submission?.cancel()
+                    app.cancelAdding()
+                }
                     .font(.subheadline)
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
@@ -150,8 +154,11 @@ struct SignInView: View {
     }
 
     private func submit() {
-        Task {
-            guard let (token, summary) = await model.submit() else { return }
+        guard submission == nil else { return }
+        submission = Task {
+            defer { submission = nil }
+            // 验证到一半说“不加了”，验证通过也不能再登录进去。
+            guard let (token, summary) = await model.submit(), !Task.isCancelled else { return }
             app.signIn(token: token, access: model.access, summary: summary)
         }
     }

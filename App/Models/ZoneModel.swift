@@ -20,10 +20,10 @@ import SkerryKit
     }
 
     func loadSettings() async {
-        await settings.load(session) {
+        let loaded = await settings.load(session) {
             Dictionary(try await session.client.settings(zone: zone.id).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         }
-        syncEmergency()
+        if loaded { syncEmergency(freshDevelopment: true) }
     }
 
     func value(_ id: String) -> JSONValue? { settings.value?[id]?.value }
@@ -39,13 +39,13 @@ import SkerryKit
         do {
             let updated = try await session.client.setSetting(id, to: value, zone: zone.id)
             settings.update { $0[id] = updated }
-            syncEmergency()
+            syncEmergency(freshDevelopment: id == "development_mode")
         } catch { session.fail(error) }
     }
 
     func toggleUnderAttack() async {
         if isUnderAttack {
-            await set("security_level", to: .string(session.emergency.entry(.underAttack, zone: zone.id)?.previous ?? "medium"))
+            await endUnderAttack()
         } else {
             let previous = value("security_level")?.string
             await set("security_level", to: .string("under_attack"))
@@ -54,6 +54,18 @@ import SkerryKit
                 mode: .underAttack, zoneID: zone.id, zoneName: zone.name, since: Date(), until: nil, previous: previous
             ))
         }
+    }
+
+    /// 这一页开着的时候，网页后台可能已经改过安全级别，所以先看服务器上的值再决定要不要改。
+    private func endUnderAttack() async {
+        let id = "security_level"
+        guard saving.insert(id).inserted else { return }
+        defer { saving.remove(id) }
+        let entry = session.emergency.entry(.underAttack, zone: zone.id)
+            ?? .init(mode: .underAttack, zoneID: zone.id, zoneName: zone.name, since: Date(), until: nil, previous: nil)
+        do {
+            if let updated = try await session.turnOff(entry) { settings.update { $0[id] = updated } }
+        } catch { session.fail(error) }
     }
 
     func toggleDevelopment() async { await set("development_mode", to: .string(isOn("development_mode") ? "off" : "on")) }
@@ -69,7 +81,8 @@ import SkerryKit
     }
 
     /// 让底栏上方的提醒和服务器一致，不管是在哪儿开的、关的。
-    private func syncEmergency() {
+    /// 剩余时间是取设置那一刻的，只有刚取到时才能拿来算到期时间，不然每改一项别的设置就往后推一次。
+    private func syncEmergency(freshDevelopment: Bool) {
         guard settings.value != nil else { return }
         let log = session.emergency
         if isUnderAttack {
@@ -77,6 +90,7 @@ import SkerryKit
                 log.record(.init(mode: .underAttack, zoneID: zone.id, zoneName: zone.name, since: Date(), until: nil, previous: nil))
             }
         } else { log.clear(.underAttack, zone: zone.id) }
+        guard freshDevelopment else { return }
         if isOn("development_mode") {
             let seconds = settings.value?["development_mode"]?.timeRemaining ?? 3 * 3600
             log.record(.init(
