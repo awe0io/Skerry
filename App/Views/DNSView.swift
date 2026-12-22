@@ -17,11 +17,14 @@ struct DNSView: View {
         var id: String { if case .record(let record) = self { record.id } else { "new" } }
     }
 
+    /// 去掉已经删掉、还在撤销期的。
+    private var present: [DNSRecord] { (records.value ?? []).filter { !session.hiddenRecords.contains($0.id) } }
+
     /// 正在筛的类型就算一条都不剩了也留在菜单里，不然没法取消筛选。
-    private var types: [String] { Set((records.value ?? []).map(\.type) + [type].compactMap { $0 }).sorted() }
+    private var types: [String] { Set(present.map(\.type) + [type].compactMap { $0 }).sorted() }
 
     private var shown: [DNSRecord] {
-        (records.value ?? []).filter { record in
+        present.filter { record in
             (type == nil || record.type == type)
                 && (search.isEmpty || record.name.localizedCaseInsensitiveContains(search) || record.content.localizedCaseInsensitiveContains(search))
         }
@@ -48,7 +51,7 @@ struct DNSView: View {
         }
         .overlay {
             if records.value == nil && records.error == nil { ProgressView() }
-            else if records.value?.isEmpty == true {
+            else if records.value != nil && present.isEmpty {
                 ContentUnavailableView {
                     Label("还没有记录", systemImage: "list.bullet.rectangle")
                 } description: {
@@ -110,17 +113,17 @@ struct DNSView: View {
     }
 
     private func delete(_ record: DNSRecord) {
-        guard let index = records.value?.firstIndex(of: record) else { return }
-        withAnimation { records.update { _ = $0.remove(at: index) } }
+        withAnimation { _ = session.hiddenRecords.insert(record.id) }
         let name = DNSDraft.relative(record.name, zone: zone.name)
         session.undo.add("已删除 \(record.type) \(name)") { [session, zone] in
             do { try await session.client.deleteDNSRecord(record.id, zone: zone.id) } catch {
                 // 超时的话可能已经删掉了，以服务器上的为准。
                 session.fail(error)
                 await load()
+                withAnimation { _ = session.hiddenRecords.remove(record.id) }
             }
-        } restore: {
-            withAnimation { records.update { $0.insert(record, at: min(index, $0.count)) } }
+        } restore: { [session] in
+            withAnimation { _ = session.hiddenRecords.remove(record.id) }
         }
     }
 }

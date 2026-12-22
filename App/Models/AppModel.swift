@@ -14,8 +14,7 @@ import SkerryKit
         credentials = (try? store.load()) ?? []
         if ProcessInfo.processInfo.arguments.contains("-demo") { startDemo(); return }
         // 有存着的令牌就先进主界面，令牌行不行等第一次请求时服务器说了算。
-        let last = UserDefaults.standard.string(forKey: "credential")
-        if let credential = credentials.first(where: { $0.id.uuidString == last }) ?? credentials.first { activate(credential) }
+        leaveSession()
     }
 
     func signIn(token: String, access: TokenAccess, summary: TokenSummary) {
@@ -60,8 +59,10 @@ import SkerryKit
     var canCancelAdding: Bool { !credentials.isEmpty }
     func cancelAdding() { leaveSession() }
 
+    /// 回到上次用的那个令牌；它已经删掉了就用第一个。
     private func leaveSession() {
-        if let next = credentials.first { activate(next) } else { replaceSession(with: nil) }
+        let last = UserDefaults.standard.string(forKey: "credential")
+        if let next = credentials.first(where: { $0.id.uuidString == last }) ?? credentials.first { activate(next) } else { replaceSession(with: nil) }
     }
 
     private func activate(_ credential: Credential, zones: [Zone] = []) {

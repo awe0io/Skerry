@@ -20,6 +20,8 @@ import UIKit
     private(set) var zonesError: CloudflareError?
     private(set) var trafficError: CloudflareError?
     private(set) var isRefreshing = false
+    /// 删掉的解析记录，还在撤销期的也算。界面照着它藏，重新取列表时不会又冒出来。
+    var hiddenRecords: Set<String> = []
     /// 用户主动操作失败时顶上要说的话。
     var notice: String?
 
