@@ -30,8 +30,7 @@ struct SignInView: View {
                     app.cancelAdding()
                 }
                     .font(.subheadline)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
+                    .softCapsule()
                     .padding(.bottom, 8)
             }
         }
@@ -100,8 +99,7 @@ struct SignInView: View {
         Button { openURL(model.access.createURL) } label: {
             Label("打开 Cloudflare", systemImage: "arrow.up.right").font(.subheadline.weight(.medium))
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
+        .softCapsule()
 
         HStack(spacing: 8) {
             SecureField("令牌", text: $model.text)
