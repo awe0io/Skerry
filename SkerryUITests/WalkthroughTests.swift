@@ -50,6 +50,10 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 20))
         expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: next)
         waitForExpectations(timeout: 5)
-        XCTAssertTrue(app.buttons["先用演示数据逛逛"].exists)
+        let demo = app.buttons["先用演示数据逛逛"]
+        XCTAssertTrue(demo.exists)
+        // 主次两颗按钮一样大。
+        XCTAssertEqual(next.frame.width, demo.frame.width, accuracy: 0.5, "\(next.frame) \(demo.frame)")
+        XCTAssertEqual(next.frame.height, demo.frame.height, accuracy: 0.5, "\(next.frame) \(demo.frame)")
     }
 }

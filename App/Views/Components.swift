@@ -2,7 +2,7 @@ import Charts
 import SkerryKit
 import SwiftUI
 
-/// 引导流程里唯一的提交按钮：居中的玻璃胶囊，不整宽。
+/// 引导流程里的主按钮：居中的玻璃胶囊，不整宽。
 struct OnboardingButton: View {
     let title: String
     var isWorking = false
@@ -20,6 +20,28 @@ struct OnboardingButton: View {
         .buttonStyle(.glassProminent)
         .buttonBorderShape(.capsule)
         .accessibilityLabel(isWorking ? "\(title)，请稍候" : title)
+    }
+}
+
+/// 主按钮下面的第二个选项：和 `OnboardingButton` 一样大，浅色底、不用玻璃，主次一眼分清。
+struct SecondaryOnboardingButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.body.weight(.semibold))
+                .frame(width: 188, height: 30)
+        }
+        .softCapsule()
+    }
+}
+
+extension View {
+    /// 次要按钮：浅强调色底、强调色字的胶囊。玻璃只留给主按钮。
+    func softCapsule() -> some View {
+        buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Color.accentColor)
     }
 }
 

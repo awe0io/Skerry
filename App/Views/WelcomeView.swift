@@ -50,16 +50,14 @@ struct WelcomeView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                OnboardingButton(title: "继续") {
-                    continued += 1
-                    onContinue()
+                VStack(spacing: 12) {
+                    OnboardingButton(title: "继续") {
+                        continued += 1
+                        onContinue()
+                    }
+                    SecondaryOnboardingButton(title: "先用演示数据逛逛", action: onDemo)
                 }
                 .disabled(!isActionVisible)
-                Button("先用演示数据逛逛", action: onDemo)
-                    .font(.subheadline)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .disabled(!isActionVisible)
             }
             .padding(.horizontal, 42)
             .padding(.bottom, 8)
